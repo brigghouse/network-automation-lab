@@ -113,3 +113,20 @@ def test_service_matching():
     assert linux.pids_for("socat TCP-LISTEN:8080,fork,reuseaddr SYSTEM:'echo $SOCAT_PEERADDR'", ps) == ["12"]
     assert linux.pids_for("httpd -f -p 80 -h /srv/www", ps) == ["13"]
     assert linux.pids_for("dropbear -F -R -s -p 22", ps) == []
+
+
+def test_sysctls_of_interfaces_not_created_yet_wait_for_the_second_pass():
+    # VLAN sub-interface eth2.10 does not exist before plan_links runs: its /proc file reads as ''.
+    from netlab.deploy import existing_sysctls
+
+    desired = {
+        "net.ipv6.conf.all.disable_ipv6": "0",
+        "net.ipv6.conf.eth2/10.disable_ipv6": "0",
+    }
+    observed = {"net.ipv6.conf.all.disable_ipv6": "1", "net.ipv6.conf.eth2/10.disable_ipv6": ""}
+    first_pass = linux.plan_sysctls(existing_sysctls(desired, observed), observed)
+    assert [c.commands for c in first_pass] == [["echo 0 > /proc/sys/net/ipv6/conf/all/disable_ipv6"]]
+    # After the link exists, the second pass sets the rest.
+    after_links = {"net.ipv6.conf.all.disable_ipv6": "0", "net.ipv6.conf.eth2/10.disable_ipv6": "1"}
+    second_pass = linux.plan_sysctls(desired, after_links)
+    assert [c.commands for c in second_pass] == [["echo 0 > /proc/sys/net/ipv6/conf/eth2.10/disable_ipv6"]]

@@ -238,15 +238,23 @@ def _run_changes(dx: DockerExec, changes: list[Change], apply: bool) -> None:
             dx.run(cmd)
 
 
+def existing_sysctls(desired: dict[str, str], observed: dict[str, str]) -> dict[str, str]:
+    """The desired sysctls whose /proc file exists now (the collect script reads a missing file as '')."""
+    return {key: want for key, want in desired.items() if observed.get(key, "") != ""}
+
+
 def phase_base(st: dict[str, Any], apply: bool) -> NodeResult:
     """sysctls, links, VLANs, bridge, addresses, routes."""
     res = NodeResult(st["node"])
     dx = DockerExec(st["container"])
     obs = json.loads(dx.out(linux.collect_script(list(st["sysctls"]))))
-    # sysctls first: IPv6 must be enabled before addresses are added.
+    # sysctls before addresses: IPv6 must be enabled before an IPv6 address is added.
+    # Per-interface keys of interfaces that do not exist yet (VLAN sub-interfaces, WireGuard)
+    # have no /proc path until the link is created, so they wait for the second pass.
     for planner in (
-        lambda o: linux.plan_sysctls(st["sysctls"], o["sysctl"]),
+        lambda o: linux.plan_sysctls(existing_sysctls(st["sysctls"], o["sysctl"]), o["sysctl"]),
         lambda o: linux.plan_links(st["links"], o["link"], o["bridge_vlan"]),
+        lambda o: linux.plan_sysctls(st["sysctls"], o["sysctl"]),
         lambda o: linux.plan_mgmt_default(o["route4"], o["route6"]) if st["remove_mgmt_default"] else [],
         lambda o: linux.plan_addresses(st["addresses"], o["addr"]),
         lambda o: linux.plan_routes(st["routes"], o["route4"], o["route6"]),
