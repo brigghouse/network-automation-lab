@@ -1,0 +1,70 @@
+{
+  "node": "lon-sw",
+  "container": "clab-nal-lon-sw",
+  "kind": "host",
+  "role": "switch",
+  "sysctls": {
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.all.forwarding": "0",
+    "net.ipv6.conf.default.disable_ipv6": "0"
+  },
+  "links": [
+    {
+      "type": "bridge",
+      "name": "br0",
+      "stp": true,
+      "forward_delay": 4
+    },
+    {
+      "type": "bridge_port",
+      "name": "eth1",
+      "master": "br0",
+      "mode": "trunk",
+      "vlans": [
+        10,
+        20
+      ],
+      "bpdu_guard": false
+    },
+    {
+      "type": "bridge_port",
+      "name": "eth2",
+      "master": "br0",
+      "mode": "access",
+      "vlans": [
+        10
+      ],
+      "bpdu_guard": true
+    },
+    {
+      "type": "bridge_port",
+      "name": "eth3",
+      "master": "br0",
+      "mode": "access",
+      "vlans": [
+        20
+      ],
+      "bpdu_guard": true
+    },
+    {
+      "type": "bridge_port",
+      "name": "eth4",
+      "master": "br0",
+      "mode": "access",
+      "vlans": [
+        20
+      ],
+      "bpdu_guard": true
+    }
+  ],
+  "remove_mgmt_default": true,
+  "addresses": [],
+  "routes": [],
+  "files": [],
+  "services": [
+    {
+      "name": "node_exporter",
+      "cmd": "node_exporter --web.listen-address=172.20.20.23:9100 --collector.textfile.directory=/var/lib/node_exporter"
+    }
+  ]
+}

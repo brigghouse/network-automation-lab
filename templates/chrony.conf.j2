@@ -1,0 +1,8 @@
+# {{ header }}
+# The lab has no upstream time source, so the server serves its own clock at
+# stratum 8. chronyd runs with -x, so it never tries to set the shared host clock.
+local stratum 8
+{% for net in allow %}
+allow {{ net }}
+{% endfor %}
+driftfile /var/lib/chrony/chrony.drift

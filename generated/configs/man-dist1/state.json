@@ -1,0 +1,39 @@
+{
+  "node": "man-dist1",
+  "container": "clab-nal-man-dist1",
+  "kind": "frr",
+  "role": "router",
+  "sysctls": {
+    "net.ipv4.conf.all.rp_filter": "0",
+    "net.ipv4.ip_forward": "1",
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.default.disable_ipv6": "0",
+    "net.ipv6.conf.eth1.disable_ipv6": "0",
+    "net.ipv6.conf.eth2.disable_ipv6": "0"
+  },
+  "links": [],
+  "remove_mgmt_default": true,
+  "addresses": [],
+  "routes": [],
+  "files": [
+    {
+      "src": "files/frr_metrics.py",
+      "dest": "/usr/local/bin/frr_metrics.py",
+      "mode": "0755",
+      "reload": "service:frr_metrics"
+    }
+  ],
+  "services": [
+    {
+      "name": "node_exporter",
+      "cmd": "node_exporter --web.listen-address=172.20.20.32:9100 --collector.textfile.directory=/var/lib/node_exporter"
+    },
+    {
+      "name": "frr_metrics",
+      "cmd": "python3 /usr/local/bin/frr_metrics.py --out /var/lib/node_exporter/frr.prom --interval 5 --expected-ospf 2 --expected-ospf6 0"
+    }
+  ],
+  "frr": {
+    "config": "generated/configs/man-dist1/frr.conf"
+  }
+}

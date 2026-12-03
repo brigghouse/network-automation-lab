@@ -1,0 +1,127 @@
+! {{ header }}
+frr defaults traditional
+hostname {{ name }}
+log syslog informational
+service integrated-vtysh-config
+!
+{% for pl in prefix_lists %}
+{% for e in pl.entries %}
+ip prefix-list {{ pl.name }} seq {{ e.seq }} {{ e.action }} {{ e.prefix }}{% if e.ge is defined %} ge {{ e.ge }}{% endif %}{% if e.le is defined %} le {{ e.le }}{% endif %}
+
+{% endfor %}
+{% endfor %}
+{% if prefix_lists %}
+!
+{% endif %}
+{% for sr in static_routes %}
+ip route {{ sr.prefix }} {{ sr.nexthop }}
+{% endfor %}
+{% if static_routes %}
+!
+{% endif %}
+{% for i in interfaces %}
+interface {{ i.name }}
+{% if i.description %}
+ description {{ i.description }}
+{% endif %}
+{% for a in i.ipv4 %}
+ ip address {{ a }}
+{% endfor %}
+{% if i.ospf %}
+ ip ospf area {{ i.ospf.area }}
+{% if i.ospf.cost is defined %}
+ ip ospf cost {{ i.ospf.cost }}
+{% endif %}
+{% if i.ospf.dead is defined %}
+ ip ospf dead-interval {{ i.ospf.dead }}
+{% endif %}
+{% if i.ospf.hello is defined %}
+ ip ospf hello-interval {{ i.ospf.hello }}
+{% endif %}
+{% if i.ospf.network is defined and i.ospf.network == "point-to-point" %}
+ ip ospf network point-to-point
+{% endif %}
+{% if i.ospf.get("passive") %}
+ ip ospf passive
+{% endif %}
+{% endif %}
+{% for a in i.ipv6 %}
+ ipv6 address {{ a }}
+{% endfor %}
+{% if i.ra_prefix %}
+ ipv6 nd prefix {{ i.ra_prefix }}
+ ipv6 nd ra-interval 10
+ no ipv6 nd suppress-ra
+{% endif %}
+{% if i.ospf6 %}
+ ipv6 ospf6 area {{ i.ospf6.area }}
+{% if i.ospf6.cost is defined %}
+ ipv6 ospf6 cost {{ i.ospf6.cost }}
+{% endif %}
+{% if i.ospf6.network is defined and i.ospf6.network == "point-to-point" %}
+ ipv6 ospf6 network point-to-point
+{% endif %}
+{% if i.ospf6.get("passive") %}
+ ipv6 ospf6 passive
+{% endif %}
+{% endif %}
+!
+{% endfor %}
+{% if bgp %}
+router bgp {{ bgp.asn }}
+ bgp router-id {{ bgp.router_id }}
+ no bgp default ipv4-unicast
+{% for nb in bgp.neighbors %}
+ neighbor {{ nb.address }} remote-as {{ nb.remote_as }}
+ neighbor {{ nb.address }} description {{ nb.description }}
+{% if nb.get("ttl_security") %}
+ neighbor {{ nb.address }} ttl-security hops 1
+{% endif %}
+{% if nb.timers is defined %}
+ neighbor {{ nb.address }} timers {{ nb.timers[0] }} {{ nb.timers[1] }}
+{% endif %}
+{% endfor %}
+ !
+ address-family ipv4 unicast
+{% for p in bgp.originate | default([]) %}
+  network {{ p }}
+{% endfor %}
+{% for nb in bgp.neighbors %}
+  neighbor {{ nb.address }} activate
+{% if nb.get("default_originate") %}
+  neighbor {{ nb.address }} default-originate
+{% endif %}
+{% if nb.max_prefix is defined %}
+  neighbor {{ nb.address }} maximum-prefix {{ nb.max_prefix }}
+{% endif %}
+  neighbor {{ nb.address }} route-map {{ nb.route_map_in }} in
+  neighbor {{ nb.address }} route-map {{ nb.route_map_out }} out
+{% endfor %}
+ exit-address-family
+!
+{% endif %}
+{% if ospf %}
+router ospf
+ ospf router-id {{ ospf.router_id }}
+{% if ospf.redistribute_bgp_route_map is defined %}
+ redistribute bgp route-map {{ ospf.redistribute_bgp_route_map }}
+{% endif %}
+{% if ospf.get("default_originate") %}
+ default-information originate
+{% endif %}
+!
+{% endif %}
+{% if ospf6 %}
+router ospf6
+ ospf6 router-id {{ ospf6.router_id }}
+!
+{% endif %}
+{% for rm in route_maps %}
+{% for e in rm.entries %}
+route-map {{ rm.name }} {{ e.action }} {{ e.seq }}
+{% if e.match_prefix_list is defined %}
+ match ip address prefix-list {{ e.match_prefix_list }}
+{% endif %}
+!
+{% endfor %}
+{% endfor %}

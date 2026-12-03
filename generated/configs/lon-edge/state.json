@@ -1,0 +1,65 @@
+{
+  "node": "lon-edge",
+  "container": "clab-nal-lon-edge",
+  "kind": "frr",
+  "role": "edge",
+  "sysctls": {
+    "net.ipv4.conf.all.rp_filter": "0",
+    "net.ipv4.conf.eth1.rp_filter": "1",
+    "net.ipv4.ip_forward": "1",
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.all.forwarding": "1",
+    "net.ipv6.conf.default.disable_ipv6": "0",
+    "net.ipv6.conf.eth1.disable_ipv6": "0",
+    "net.ipv6.conf.eth2.disable_ipv6": "0"
+  },
+  "links": [
+    {
+      "type": "wireguard",
+      "name": "wg0",
+      "mtu": 1420
+    }
+  ],
+  "remove_mgmt_default": true,
+  "addresses": [],
+  "routes": [],
+  "files": [
+    {
+      "src": "generated/configs/lon-edge/nftables.nft",
+      "dest": "/etc/nftables.nft",
+      "mode": "0644",
+      "reload": "nft -f /etc/nftables.nft"
+    },
+    {
+      "src": "files/frr_metrics.py",
+      "dest": "/usr/local/bin/frr_metrics.py",
+      "mode": "0755",
+      "reload": "service:frr_metrics"
+    }
+  ],
+  "services": [
+    {
+      "name": "node_exporter",
+      "cmd": "node_exporter --web.listen-address=172.20.20.21:9100 --collector.textfile.directory=/var/lib/node_exporter"
+    },
+    {
+      "name": "frr_metrics",
+      "cmd": "python3 /usr/local/bin/frr_metrics.py --out /var/lib/node_exporter/frr.prom --interval 5 --expected-ospf 1 --expected-ospf6 1"
+    }
+  ],
+  "wireguard": {
+    "interface": "wg0",
+    "listen_port": 51820,
+    "peer_node": "man-edge",
+    "peer_container": "clab-nal-man-edge",
+    "endpoint": "192.0.2.3:51820",
+    "allowed_ips": [
+      "10.2.0.0/16",
+      "172.16.0.0/31"
+    ],
+    "keepalive": 25
+  },
+  "frr": {
+    "config": "generated/configs/lon-edge/frr.conf"
+  }
+}

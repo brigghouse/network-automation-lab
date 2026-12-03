@@ -1,0 +1,36 @@
+#!/usr/sbin/nft -f
+# {{ header }}
+#
+# Zone firewall for {{ name }}. Loaded atomically with `nft -f`; the flush
+# and the new rules are applied in one transaction, so there is no window
+# with an open firewall.
+flush ruleset
+
+table inet filter {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname "lo" accept
+		ct state established,related accept
+		ct state invalid counter drop comment "invalid state"
+		icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } counter accept
+		icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } counter accept
+{% for r in input_rules %}
+		{{ r }}
+{% endfor %}
+		counter comment "input default drop"
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state established,related accept
+		ct state invalid counter drop comment "invalid state (often asymmetric routing)"
+{% for r in forward_rules %}
+		{{ r }}
+{% endfor %}
+		counter comment "forward default drop"
+	}
+
+	chain output {
+		type filter hook output priority filter; policy accept;
+	}
+}

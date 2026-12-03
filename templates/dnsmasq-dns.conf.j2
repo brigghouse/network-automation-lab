@@ -1,0 +1,15 @@
+# {{ header }}
+# Authoritative answers for {{ domain }}. The lab is offline, so there is no
+# upstream resolver: names outside the zone return REFUSED/NXDOMAIN quickly
+# instead of timing out.
+port=53
+no-resolv
+no-hosts
+domain-needed
+bogus-priv
+local=/{{ domain }}/
+domain={{ domain }}
+log-queries
+{% for r in records %}
+host-record={{ r.name }}.{{ domain }},{{ r.addresses | join(",") }}
+{% endfor %}

@@ -1,0 +1,23 @@
+# {{ header }}
+# DHCP only: DNS is served by the central resolver, so the DNS function is off.
+port=0
+bind-interfaces
+dhcp-authoritative
+dhcp-leasefile=/var/lib/misc/dnsmasq.leases
+domain={{ domain }}
+log-dhcp
+{% for s in scopes %}
+
+# scope on {{ s.interface }}
+interface={{ s.interface }}
+dhcp-range=set:{{ s.tag }},{{ s.range[0] }},{{ s.range[1] }},{{ s.netmask }},{{ s.lease }}
+dhcp-option=tag:{{ s.tag }},option:router,{{ s.gateway }}
+dhcp-option=tag:{{ s.tag }},option:dns-server,{{ s.dns | join(",") }}
+dhcp-option=tag:{{ s.tag }},option:domain-name,{{ domain }}
+{% if s.ntp is defined %}
+dhcp-option=tag:{{ s.tag }},option:ntp-server,{{ s.ntp | join(",") }}
+{% endif %}
+{% for r in s.reservations | default([]) %}
+dhcp-host={{ r.hostname }},{{ r.ipv4 }}
+{% endfor %}
+{% endfor %}

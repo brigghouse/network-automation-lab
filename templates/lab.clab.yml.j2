@@ -1,0 +1,29 @@
+# {{ header }}
+# Deploy with: sudo containerlab deploy -t generated/lab.clab.yml
+name: {{ lab.name }}
+
+mgmt:
+  network: {{ lab.mgmt.network }}
+  ipv4-subnet: {{ lab.mgmt.ipv4_subnet }}
+
+topology:
+  nodes:
+{% for n in nodes %}
+    {{ n.name }}:
+      kind: linux
+      image: {{ n.image }}
+      mgmt-ipv4: {{ n.mgmt_ipv4 }}
+      labels:
+        role: {{ n.role }}
+        site: {{ n.site }}
+{% if n.kind == "frr" %}
+      binds:
+        - configs/{{ n.name }}/daemons:/etc/frr/daemons:ro
+        - configs/{{ n.name }}/vtysh.conf:/etc/frr/vtysh.conf:ro
+{% endif %}
+{% endfor %}
+
+  links:
+{% for a, b in links %}
+    - endpoints: ["{{ a }}", "{{ b }}"]
+{% endfor %}

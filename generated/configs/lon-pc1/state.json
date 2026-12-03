@@ -1,0 +1,29 @@
+{
+  "node": "lon-pc1",
+  "container": "clab-nal-lon-pc1",
+  "kind": "host",
+  "role": "client",
+  "sysctls": {
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.all.forwarding": "0",
+    "net.ipv6.conf.default.disable_ipv6": "0",
+    "net.ipv6.conf.eth1.accept_ra": "1",
+    "net.ipv6.conf.eth1.autoconf": "1",
+    "net.ipv6.conf.eth1.disable_ipv6": "0"
+  },
+  "links": [],
+  "remove_mgmt_default": true,
+  "addresses": [],
+  "routes": [],
+  "files": [],
+  "services": [
+    {
+      "name": "node_exporter",
+      "cmd": "node_exporter --web.listen-address=172.20.20.24:9100 --collector.textfile.directory=/var/lib/node_exporter"
+    },
+    {
+      "name": "udhcpc-eth1",
+      "cmd": "udhcpc -f -i eth1 -x hostname:lon-pc1 -O ntpsrv -t 20 -T 1"
+    }
+  ]
+}

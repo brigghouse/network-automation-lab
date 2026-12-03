@@ -1,0 +1,76 @@
+{
+  "node": "lon-mon1",
+  "container": "clab-nal-lon-mon1",
+  "kind": "host",
+  "role": "monitor",
+  "sysctls": {
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.all.forwarding": "0",
+    "net.ipv6.conf.default.disable_ipv6": "0",
+    "net.ipv6.conf.eth1.disable_ipv6": "0"
+  },
+  "links": [],
+  "remove_mgmt_default": true,
+  "addresses": [
+    {
+      "dev": "eth1",
+      "address": "10.1.20.20/24"
+    },
+    {
+      "dev": "eth1",
+      "address": "2001:db8:10:20::20/64"
+    }
+  ],
+  "routes": [
+    {
+      "family": 4,
+      "dst": "default",
+      "via": "10.1.20.1",
+      "dev": "eth1"
+    },
+    {
+      "family": 6,
+      "dst": "default",
+      "via": "2001:db8:10:20::1",
+      "dev": "eth1"
+    }
+  ],
+  "files": [
+    {
+      "src": "generated/configs/lon-mon1/blackbox.yml",
+      "dest": "/etc/blackbox.yml",
+      "mode": "0644",
+      "reload": "service:blackbox"
+    },
+    {
+      "src": "generated/configs/lon-mon1/prometheus.yml",
+      "dest": "/etc/prometheus/prometheus.yml",
+      "mode": "0644",
+      "reload": "service:prometheus"
+    },
+    {
+      "src": "monitoring/rules/network.rules.yml",
+      "dest": "/etc/prometheus/rules/network.rules.yml",
+      "mode": "0644",
+      "reload": "service:prometheus"
+    }
+  ],
+  "services": [
+    {
+      "name": "node_exporter",
+      "cmd": "node_exporter --web.listen-address=172.20.20.27:9100 --collector.textfile.directory=/var/lib/node_exporter"
+    },
+    {
+      "name": "dropbear",
+      "cmd": "dropbear -F -R -s -p 22"
+    },
+    {
+      "name": "prometheus",
+      "cmd": "prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/var/lib/prometheus/data --web.listen-address=172.20.20.27:9090"
+    },
+    {
+      "name": "blackbox",
+      "cmd": "blackbox_exporter --config.file=/etc/blackbox.yml --web.listen-address=127.0.0.1:9115"
+    }
+  ]
+}

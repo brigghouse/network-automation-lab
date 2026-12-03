@@ -1,0 +1,50 @@
+{
+  "node": "inet1",
+  "container": "clab-nal-inet1",
+  "kind": "host",
+  "role": "internet",
+  "sysctls": {
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.all.forwarding": "0",
+    "net.ipv6.conf.default.disable_ipv6": "0",
+    "net.ipv6.conf.eth1.disable_ipv6": "0"
+  },
+  "links": [],
+  "remove_mgmt_default": true,
+  "addresses": [
+    {
+      "dev": "eth1",
+      "address": "203.0.113.10/24"
+    }
+  ],
+  "routes": [
+    {
+      "family": 4,
+      "dst": "default",
+      "via": "203.0.113.1",
+      "dev": "eth1"
+    }
+  ],
+  "files": [
+    {
+      "src": "generated/configs/inet1/index.html",
+      "dest": "/srv/www/index.html",
+      "mode": "0644",
+      "reload": ""
+    }
+  ],
+  "services": [
+    {
+      "name": "node_exporter",
+      "cmd": "node_exporter --web.listen-address=172.20.20.11:9100 --collector.textfile.directory=/var/lib/node_exporter"
+    },
+    {
+      "name": "httpd",
+      "cmd": "httpd -f -p 80 -h /srv/www"
+    },
+    {
+      "name": "whoami",
+      "cmd": "socat TCP-LISTEN:8080,fork,reuseaddr SYSTEM:'echo $SOCAT_PEERADDR'"
+    }
+  ]
+}

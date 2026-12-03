@@ -1,0 +1,14 @@
+# {{ header }}
+# Read by watchfrr when the container starts. Changing it needs `make up` again.
+zebra=yes
+mgmtd=yes
+{% for d, on in daemons.items() %}
+{{ d }}={{ "yes" if on else "no" }}
+{% endfor %}
+vtysh_enable=yes
+zebra_options="  -A 127.0.0.1 -s 90000000"
+mgmtd_options="  -A 127.0.0.1"
+bgpd_options="   -A 127.0.0.1"
+ospfd_options="  -A 127.0.0.1"
+ospf6d_options=" -A ::1"
+staticd_options="-A 127.0.0.1"

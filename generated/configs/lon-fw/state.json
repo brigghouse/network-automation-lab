@@ -1,0 +1,72 @@
+{
+  "node": "lon-fw",
+  "container": "clab-nal-lon-fw",
+  "kind": "frr",
+  "role": "firewall",
+  "sysctls": {
+    "net.ipv4.conf.all.rp_filter": "0",
+    "net.ipv4.ip_forward": "1",
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.all.forwarding": "1",
+    "net.ipv6.conf.default.disable_ipv6": "0",
+    "net.ipv6.conf.eth1.disable_ipv6": "0",
+    "net.ipv6.conf.eth2.disable_ipv6": "0",
+    "net.ipv6.conf.eth2/10.disable_ipv6": "0",
+    "net.ipv6.conf.eth2/20.disable_ipv6": "0",
+    "net.ipv6.conf.eth3.disable_ipv6": "0"
+  },
+  "links": [
+    {
+      "type": "vlan",
+      "name": "eth2.10",
+      "parent": "eth2",
+      "id": 10
+    },
+    {
+      "type": "vlan",
+      "name": "eth2.20",
+      "parent": "eth2",
+      "id": 20
+    }
+  ],
+  "remove_mgmt_default": true,
+  "addresses": [],
+  "routes": [],
+  "files": [
+    {
+      "src": "generated/configs/lon-fw/dnsmasq.conf",
+      "dest": "/etc/dnsmasq.d/lab.conf",
+      "mode": "0644",
+      "reload": "service:dnsmasq"
+    },
+    {
+      "src": "generated/configs/lon-fw/nftables.nft",
+      "dest": "/etc/nftables.nft",
+      "mode": "0644",
+      "reload": "nft -f /etc/nftables.nft"
+    },
+    {
+      "src": "files/frr_metrics.py",
+      "dest": "/usr/local/bin/frr_metrics.py",
+      "mode": "0755",
+      "reload": "service:frr_metrics"
+    }
+  ],
+  "services": [
+    {
+      "name": "node_exporter",
+      "cmd": "node_exporter --web.listen-address=172.20.20.22:9100 --collector.textfile.directory=/var/lib/node_exporter"
+    },
+    {
+      "name": "frr_metrics",
+      "cmd": "python3 /usr/local/bin/frr_metrics.py --out /var/lib/node_exporter/frr.prom --interval 5 --expected-ospf 1 --expected-ospf6 1"
+    },
+    {
+      "name": "dnsmasq",
+      "cmd": "dnsmasq -k --conf-file=/etc/dnsmasq.d/lab.conf"
+    }
+  ],
+  "frr": {
+    "config": "generated/configs/lon-fw/frr.conf"
+  }
+}

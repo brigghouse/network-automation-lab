@@ -1,0 +1,46 @@
+{
+  "node": "lon-dmz1",
+  "container": "clab-nal-lon-dmz1",
+  "kind": "host",
+  "role": "server",
+  "sysctls": {
+    "net.ipv6.conf.all.disable_ipv6": "0",
+    "net.ipv6.conf.all.forwarding": "0",
+    "net.ipv6.conf.default.disable_ipv6": "0",
+    "net.ipv6.conf.eth1.disable_ipv6": "0"
+  },
+  "links": [],
+  "remove_mgmt_default": true,
+  "addresses": [
+    {
+      "dev": "eth1",
+      "address": "10.1.30.10/24"
+    }
+  ],
+  "routes": [
+    {
+      "family": 4,
+      "dst": "default",
+      "via": "10.1.30.1",
+      "dev": "eth1"
+    }
+  ],
+  "files": [
+    {
+      "src": "generated/configs/lon-dmz1/index.html",
+      "dest": "/srv/www/index.html",
+      "mode": "0644",
+      "reload": ""
+    }
+  ],
+  "services": [
+    {
+      "name": "node_exporter",
+      "cmd": "node_exporter --web.listen-address=172.20.20.26:9100 --collector.textfile.directory=/var/lib/node_exporter"
+    },
+    {
+      "name": "httpd",
+      "cmd": "httpd -f -p 80 -h /srv/www"
+    }
+  ]
+}

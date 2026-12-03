@@ -1,0 +1,51 @@
+# {{ header }}
+global:
+  scrape_interval: {{ scrape_interval }}
+  evaluation_interval: {{ evaluation_interval }}
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  # node_exporter on every node, scraped over the out-of-band management network.
+  - job_name: node
+    static_configs:
+{% for t in node_targets %}
+      - targets: ["{{ t.address }}:9100"]
+        labels: {node: {{ t.name }}, role: {{ t.role }}, site: {{ t.site }}}
+{% endfor %}
+
+  # In-band reachability: ICMP from lon-mon1 (VLAN 20) to data-plane addresses.
+  - job_name: blackbox-icmp
+    metrics_path: /probe
+    static_configs:
+{% for t in icmp_targets %}
+      - targets: ["{{ t.address }}"]
+        labels: {target_name: {{ t.name }}, module: {{ "icmp_v6" if ":" in t.address else "icmp_v4" }}}
+{% endfor %}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [module]
+        target_label: __param_module
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9115
+
+  - job_name: blackbox-http
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+{% for t in http_targets %}
+      - targets: ["{{ t.url }}"]
+        labels: {target_name: {{ t.name }}}
+{% endfor %}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9115

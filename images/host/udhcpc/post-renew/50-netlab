@@ -1,0 +1,15 @@
+#!/bin/sh
+# Apply the DHCP-provided resolver and record the lease options so tests
+# (and people) can see exactly what the server handed out.
+[ -f /etc/resolv.conf.dhcp ] && cat /etc/resolv.conf.dhcp > /etc/resolv.conf
+{
+  echo "interface=$interface"
+  echo "ip=$ip"
+  echo "mask=$mask"
+  echo "router=$router"
+  echo "dns=$dns"
+  echo "domain=$domain"
+  echo "ntpsrv=$ntpsrv"
+  echo "lease=$lease"
+  echo "serverid=$serverid"
+} > "/run/udhcpc-$interface.lease"

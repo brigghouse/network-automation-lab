@@ -1,0 +1,55 @@
+#!/usr/sbin/nft -f
+# {{ header }}
+#
+# Internet edge for {{ name }}: control-plane protection, NAT and TCP MSS
+# clamping for the WireGuard tunnel. Inter-zone policy for the site is
+# enforced on the site firewall, not here.
+flush ruleset
+
+table inet filter {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname "lo" accept
+		ct state established,related accept
+		ct state invalid counter drop comment "invalid state"
+		icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } limit rate 100/second counter accept
+		icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } counter accept
+{% for r in input_rules %}
+		{{ r }}
+{% endfor %}
+		counter comment "input default drop"
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+{% if mss_clamp_interface %}
+		oifname "{{ mss_clamp_interface }}" tcp flags syn tcp option maxseg size set rt mtu comment "MSS clamp for the tunnel MTU"
+{% endif %}
+		ct state established,related accept
+		ct state invalid counter drop comment "invalid state"
+{% for r in edge_forward_rules %}
+		{{ r }}
+{% endfor %}
+		counter comment "forward default drop"
+	}
+
+	chain output {
+		type filter hook output priority filter; policy accept;
+	}
+}
+
+table ip nat {
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+{% for d in nat.dnat | default([]) %}
+		iifname "{{ nat.outside_interface }}" ip daddr {{ d.destination }} {{ d.proto }} dport {{ d.port }} counter dnat to {{ d.to }}:{{ d.to_port }} comment "publish {{ d.to }}:{{ d.to_port }}"
+{% endfor %}
+	}
+
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+{% for s in nat.snat | default([]) %}
+		oifname "{{ nat.outside_interface }}" ip saddr {{ s.source }} counter snat to {{ s.to }} comment "hide {{ s.source }} behind {{ s.to }}"
+{% endfor %}
+	}
+}
