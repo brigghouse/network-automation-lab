@@ -1,0 +1,74 @@
+---
+# Alerting rules for network-automation-lab. Unit-tested with
+# `promtool test rules monitoring/tests/network.test.yml`.
+#
+# The `for:` durations are short because this is a lab with 5 s scrapes; a
+# production network would typically use 1-5 minutes to ride out flaps.
+groups:
+  - name: network
+    rules:
+      - alert: InterfaceDown
+        # Data-plane interfaces only: eth1+ and 802.1Q subinterfaces.
+        # node_exporter reports operstate as a label on node_network_info.
+        expr: |
+          node_network_info{device=~"eth[1-9][0-9]*(\\.[0-9]+)?", operstate!="up"} == 1
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.node }} {{ $labels.device }} is {{ $labels.operstate }}"
+          runbook: docs/runbooks/interface-down.md
+
+      - alert: BGPSessionDown
+        expr: frr_bgp_peer_up == 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.node }}: BGP session to {{ $labels.peer }} ({{ $labels.description }}) is not Established"
+          runbook: docs/runbooks/bgp-session-down.md
+
+      - alert: OSPFNeighbourMissing
+        expr: frr_ospf_neighbors_full < frr_ospf_neighbors_expected
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.node }} has {{ $value }} Full OSPF neighbours, fewer than expected"
+          runbook: docs/runbooks/ospf-neighbour-stuck.md
+
+      - alert: HighPacketLoss
+        # Share of failed blackbox ICMP probes over the last minute (each probe is
+        # one echo request every scrape interval).
+        expr: |
+          1 - avg_over_time(probe_success{job="blackbox-icmp"}[1m]) > 0.2
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.target_name }} ({{ $labels.instance }}): {{ $value | humanizePercentage }} ICMP loss"
+
+      - alert: TargetUnreachable
+        expr: probe_success{job=~"blackbox-.*"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.target_name }} ({{ $labels.instance }}) does not answer {{ $labels.job }} probes"
+
+      - alert: ExporterDown
+        expr: up{job="node"} == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "node_exporter on {{ $labels.node }} cannot be scraped"
+
+      - alert: FRRMetricsStale
+        # The FRR textfile exporter stopped updating: routing state is unknown.
+        expr: time() - frr_metrics_last_success_timestamp_seconds > 60
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "FRR metrics on {{ $labels.node }} are {{ $value | humanizeDuration }} old"

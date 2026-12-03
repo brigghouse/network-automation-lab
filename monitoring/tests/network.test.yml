@@ -1,0 +1,147 @@
+---
+# promtool test rules monitoring/tests/network.test.yml
+rule_files:
+  - ../rules/network.rules.yml
+
+evaluation_interval: 5s
+
+tests:
+  # ---------------------------------------------------------------- interface
+  - interval: 5s
+    input_series:
+      - series: 'node_network_info{node="man-edge",device="eth3",operstate="down"}'
+        values: '_ _ 1x10'
+      - series: 'node_network_info{node="man-edge",device="eth2",operstate="up"}'
+        values: '1x12'
+      - series: 'node_network_info{node="man-edge",device="eth0",operstate="down"}'
+        values: '1x12'
+      - series: 'node_network_info{node="lon-edge",device="wg0",operstate="unknown"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: InterfaceDown
+        exp_alerts: []   # down for 5 s only: still pending
+      - eval_time: 30s
+        alertname: InterfaceDown
+        exp_alerts:      # eth0 (management) and wg0 (operstate unknown) are not data-plane alerts
+          - exp_labels: {severity: critical, node: man-edge, device: eth3, operstate: down}
+            exp_annotations:
+              summary: "man-edge eth3 is down"
+              runbook: docs/runbooks/interface-down.md
+
+  - interval: 5s
+    input_series:
+      - series: 'node_network_info{node="lon-fw",device="eth2.10",operstate="lowerlayerdown"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: InterfaceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, node: lon-fw, device: eth2.10, operstate: lowerlayerdown}
+            exp_annotations:
+              summary: "lon-fw eth2.10 is lowerlayerdown"
+              runbook: docs/runbooks/interface-down.md
+
+  # ---------------------------------------------------------------------- BGP
+  - interval: 5s
+    input_series:
+      - series: 'frr_bgp_peer_up{node="man-edge",peer="172.16.0.0",peer_as="65101",description="lon-edge over WireGuard"}'
+        values: '1 1 0 0 0 0 0 0'
+      - series: 'frr_bgp_peer_up{node="man-edge",peer="192.0.2.2",peer_as="64500",description="isp1 transit"}'
+        values: '1x8'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: BGPSessionDown
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: BGPSessionDown
+        exp_alerts:
+          - exp_labels: {severity: critical, node: man-edge, peer: 172.16.0.0, peer_as: "65101", description: lon-edge over WireGuard}
+            exp_annotations:
+              summary: "man-edge: BGP session to 172.16.0.0 (lon-edge over WireGuard) is not Established"
+              runbook: docs/runbooks/bgp-session-down.md
+
+  - interval: 5s
+    input_series:   # a 5 s flap must not page anyone
+      - series: 'frr_bgp_peer_up{node="lon-edge",peer="192.0.2.0",peer_as="64500",description="isp1 transit"}'
+        values: '1 0 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 35s
+        alertname: BGPSessionDown
+        exp_alerts: []
+
+  # --------------------------------------------------------------------- OSPF
+  - interval: 5s
+    input_series:
+      - series: 'frr_ospf_neighbors_full{node="man-dist2"}'
+        values: '2 2 1 1 1 1 1 1'
+      - series: 'frr_ospf_neighbors_expected{node="man-dist2"}'
+        values: '2x8'
+      - series: 'frr_ospf_neighbors_full{node="man-dist1"}'
+        values: '2x8'
+      - series: 'frr_ospf_neighbors_expected{node="man-dist1"}'
+        values: '2x8'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: OSPFNeighbourMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, node: man-dist2}
+            exp_annotations:
+              summary: "man-dist2 has 1 Full OSPF neighbours, fewer than expected"
+              runbook: docs/runbooks/ospf-neighbour-stuck.md
+
+  # ------------------------------------------------------------- packet loss
+  # A 7 s sample interval keeps every sample off the window edges, so the
+  # result is the same whether the range is left-open (Prometheus 3) or
+  # left-closed (Prometheus 2.x, which runs inside the lab).
+  - interval: 7s
+    input_series:
+      # probes 7, 10 and 13 fail: 3 of the 9 samples in the last minute (33 %)
+      - series: 'probe_success{job="blackbox-icmp",instance="10.2.10.50",target_name="man-pc1"}'
+        values: '1 1 1 1 1 1 1 0 1 1 0 1 1 0 1 1 1 1 1 1 1'
+      # one failed probe in the window (11 %): below the 20 % threshold
+      - series: 'probe_success{job="blackbox-icmp",instance="10.1.20.10",target_name="lon-srv1"}'
+        values: '1 1 1 1 1 1 1 1 1 1 1 0 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 105s
+        alertname: HighPacketLoss
+        exp_alerts:
+          - exp_labels: {severity: warning, job: blackbox-icmp, instance: 10.2.10.50, target_name: man-pc1}
+            exp_annotations:
+              summary: "man-pc1 (10.2.10.50): 33.33% ICMP loss"
+      - eval_time: 105s
+        alertname: TargetUnreachable
+        exp_alerts: []
+
+  - interval: 5s
+    input_series:
+      - series: 'probe_success{job="blackbox-icmp",instance="203.0.113.10",target_name="inet1"}'
+        values: '1 1 0x10'
+    alert_rule_test:
+      - eval_time: 50s
+        alertname: TargetUnreachable
+        exp_alerts:
+          - exp_labels: {severity: critical, job: blackbox-icmp, instance: 203.0.113.10, target_name: inet1}
+            exp_annotations:
+              summary: "inet1 (203.0.113.10) does not answer blackbox-icmp probes"
+
+  # --------------------------------------------------------------- exporters
+  - interval: 5s
+    input_series:
+      - series: 'up{job="node",node="lon-sw",instance="172.20.20.23:9100"}'
+        values: '0x10'
+      - series: 'frr_metrics_last_success_timestamp_seconds{node="isp1"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 40s
+        alertname: ExporterDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: node, node: lon-sw, instance: "172.20.20.23:9100"}
+            exp_annotations:
+              summary: "node_exporter on lon-sw cannot be scraped"
+      - eval_time: 90s
+        alertname: FRRMetricsStale
+        exp_alerts:
+          - exp_labels: {severity: warning, node: isp1}
+            exp_annotations:
+              summary: "FRR metrics on isp1 are 1m 30s old"
