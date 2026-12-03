@@ -1,0 +1,45 @@
+---
+# Expected traffic policy, written once and used twice:
+#   tests/policy/  evaluates each flow against the lon-fw nftables ruleset
+#                  as loaded by the kernel (offline, no lab needed)
+#   tests/live/    sends each flow through the running lab with nc, curl,
+#                  dig, chronyd or ping
+#
+# src/dst are node names. `family: 6` uses the IPv6 addresses. `via` is the
+# address a live test connects to when it differs from the real
+# destination (published through DNAT on lon-edge).
+# For a deny on TCP, the live test first proves the port is open on the
+# destination, so a deny can only pass because the traffic was dropped.
+flows:
+  # --- London users (VLAN 10) ---------------------------------------------
+  - {name: users-web-v4, src: lon-pc1, dst: lon-srv1, proto: tcp, port: 80, expect: allow}
+  - {name: users-web-v6, src: lon-pc1, dst: lon-srv1, family: 6, proto: tcp, port: 80, expect: allow}
+  - {name: users-ssh-v4, src: lon-pc1, dst: lon-srv1, proto: tcp, port: 22, expect: deny}
+  - {name: users-ssh-v6, src: lon-pc1, dst: lon-srv1, family: 6, proto: tcp, port: 22, expect: deny}
+  - {name: users-ssh-monitoring, src: lon-pc1, dst: lon-mon1, proto: tcp, port: 22, expect: deny}
+  - {name: users-dns, src: lon-pc1, dst: lon-srv1, proto: udp, port: 53, expect: allow}
+  - {name: users-ntp, src: lon-pc1, dst: lon-srv1, proto: udp, port: 123, expect: allow}
+  - {name: users-ping-server-v4, src: lon-pc1, dst: lon-srv1, proto: icmp, expect: allow}
+  - {name: users-ping-server-v6, src: lon-pc1, dst: lon-srv1, family: 6, proto: icmp, expect: allow}
+  - {name: users-dmz-web, src: lon-pc1, dst: lon-dmz1, proto: tcp, port: 80, expect: allow}
+  - {name: users-internet, src: lon-pc1, dst: inet1, proto: tcp, port: 8080, expect: allow}
+  # --- DMZ may not initiate anything inward ----------------------------------
+  - {name: dmz-to-server-web, src: lon-dmz1, dst: lon-srv1, proto: tcp, port: 80, expect: deny}
+  - {name: dmz-to-server-ssh, src: lon-dmz1, dst: lon-srv1, proto: tcp, port: 22, expect: deny}
+  - {name: dmz-to-server-dns, src: lon-dmz1, dst: lon-srv1, proto: udp, port: 53, expect: deny}
+  - {name: dmz-ping-users, src: lon-dmz1, dst: lon-pc1, proto: icmp, expect: deny}
+  - {name: dmz-ping-man, src: lon-dmz1, dst: man-pc1, proto: icmp, expect: deny}
+  - {name: dmz-internet-web, src: lon-dmz1, dst: inet1, proto: tcp, port: 80, expect: allow}
+  - {name: dmz-internet-other-port, src: lon-dmz1, dst: inet1, proto: tcp, port: 8080, expect: deny}
+  # --- Internet ------------------------------------------------------------------
+  - {name: internet-dmz-web-dnat, src: inet1, dst: lon-dmz1, via: 198.51.100.1, proto: tcp, port: 80, expect: allow}
+  - {name: internet-server-web, src: inet1, dst: lon-srv1, proto: tcp, port: 80, expect: deny}
+  # --- Manchester over the VPN -------------------------------------------------
+  - {name: man-web, src: man-pc1, dst: lon-srv1, proto: tcp, port: 80, expect: allow}
+  - {name: man-ssh, src: man-pc1, dst: lon-srv1, proto: tcp, port: 22, expect: deny}
+  - {name: man-dns, src: man-pc1, dst: lon-srv1, proto: udp, port: 53, expect: allow}
+  - {name: man-ping-users, src: man-pc1, dst: lon-pc1, proto: icmp, expect: allow}
+  - {name: man-dmz-web, src: man-pc1, dst: lon-dmz1, proto: tcp, port: 80, expect: allow}
+  # --- Servers ---------------------------------------------------------------------
+  - {name: monitoring-probe-dmz, src: lon-mon1, dst: lon-dmz1, proto: tcp, port: 80, expect: allow}
+  - {name: servers-ping-man, src: lon-mon1, dst: man-pc1, proto: icmp, expect: allow}
