@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 
 import pytest
@@ -48,10 +49,19 @@ def test_cross_site_path_uses_tunnel():
     assert seen[:3] == ["10.1.10.1", "10.1.254.0", "172.16.0.1"], hops
 
 
+def _seen_source(node: str) -> str:
+    """Source address reported by inet1's echo service. Its listener is dual-stack, so an IPv4
+    client can be reported in IPv4-mapped form ([::ffff:198.51.100.1], possibly zero-padded)."""
+    seen = ipaddress.ip_address(lab.out(node, "nc -w 3 203.0.113.10 8080 </dev/null").strip().strip("[]"))
+    if isinstance(seen, ipaddress.IPv6Address) and seen.ipv4_mapped:
+        seen = seen.ipv4_mapped
+    return str(seen)
+
+
 def test_snat_hides_london_behind_public_address():
     # inet1 runs a tiny service that replies with the source address it sees
-    assert lab.out("lon-pc1", "nc -w 3 203.0.113.10 8080 </dev/null").strip() == "198.51.100.1"
-    assert lab.out("man-pc1", "nc -w 3 203.0.113.10 8080 </dev/null").strip() == "198.51.100.17"
+    assert _seen_source("lon-pc1") == "198.51.100.1"
+    assert _seen_source("man-pc1") == "198.51.100.17"
 
 
 def test_dnat_publishes_dmz_web_server():
