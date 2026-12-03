@@ -1,0 +1,212 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  CONTAINERLAB_VERSION: "0.79.0"
+  CONTAINERLAB_SHA256: a399d92a622b4664d8d1231bc9b7f53a1d210255a0306fa091c3f63779f65f13
+  PROMETHEUS_VERSION: "3.16.0"
+  PROMETHEUS_SHA256: 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+
+jobs:
+  lint:
+    name: lint, schema, unit and policy tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt
+          sudo apt-get update -qq && sudo apt-get install -y -qq nftables
+      - name: yamllint
+        run: yamllint .
+      - name: ruff
+        run: |
+          ruff check --output-format=github .
+          ruff format --check .
+      - name: Source of truth (JSON Schema + semantic checks)
+        run: python -m netlab validate
+      - name: Generated configs are up to date
+        run: python -m netlab render --check
+      - name: Unit tests (templates, schema, planner, parsers)
+        run: python -m pytest tests/unit -q --junitxml=build/junit-unit.xml
+      - name: Firewall policy tests (nftables loaded by the kernel in a throwaway netns)
+        run: python -m pytest tests/policy -q --junitxml=build/junit-policy.xml
+      - name: Job summary
+        if: always()
+        run: python scripts/ci_summary.py "Lint, unit and policy tests" build/junit-unit.xml build/junit-policy.xml
+
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint (pinned release, checksum verified)
+        run: |
+          curl -sSfL -o actionlint.tgz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  actionlint.tgz" | sha256sum -c -
+          tar xzf actionlint.tgz actionlint
+          ./actionlint -color
+
+  promtool:
+    name: Prometheus rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install promtool (pinned release, checksum verified)
+        run: |
+          curl -sSfL -o prom.tgz "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
+          echo "${PROMETHEUS_SHA256}  prom.tgz" | sha256sum -c -
+          tar xzf prom.tgz --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
+      - name: promtool check rules
+        run: ./promtool check rules monitoring/rules/*.yml
+      - name: promtool test rules
+        run: |
+          cd monitoring/tests
+          ../../promtool test rules --junit=../../promtool-junit.xml network.test.yml
+      - name: Job summary
+        if: always()
+        run: python3 scripts/ci_summary.py "Prometheus alert rule unit tests (promtool)" promtool-junit.xml
+
+  batfish:
+    name: Batfish analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      batfish:
+        # batfish/allinone:latest as of 2026-08-27 (Batfish 2026.08.27.3685), pinned by digest
+        image: batfish/allinone@sha256:54cb0ed94fd9a3c1ca0985f73e5be479e955cee9b9f6a6799b66be3364fd8e5c
+        ports:
+          - 9996:9996
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Wait for Batfish
+        run: timeout 300 bash -c 'until curl -sf http://localhost:9996/v2/version; do sleep 3; done'
+      - name: Batfish tests (sessions, route policy, default routes, leaks, failure what-ifs, mutations)
+        env:
+          BATFISH_REQUIRED: "1"
+        run: python -m pytest tests/batfish -v --junitxml=build/junit-batfish.xml
+      - name: Save the snapshot that was analysed
+        if: always()
+        run: python -m netlab batfish-snapshot build/batfish-snapshot
+      - name: Job summary
+        if: always()
+        run: python scripts/ci_summary.py "Batfish" build/junit-batfish.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: batfish-results
+          path: build/
+          retention-days: 14
+
+  e2e:
+    name: containerlab end-to-end
+    needs: [lint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Install containerlab (pinned release, checksum verified)
+        run: |
+          curl -sSfL -o clab.deb "https://github.com/srl-labs/containerlab/releases/download/v${CONTAINERLAB_VERSION}/containerlab_${CONTAINERLAB_VERSION}_linux_amd64.deb"
+          echo "${CONTAINERLAB_SHA256}  clab.deb" | sha256sum -c -
+          sudo dpkg -i clab.deb
+          sudo modprobe -a 8021q bridge wireguard
+          containerlab version
+      - name: Build images
+        run: make images
+      - name: Check generated configs with the real parsers (vtysh, nft, dnsmasq, chronyd, promtool)
+        run: ./scripts/check-configs.sh
+      - name: Deploy topology (routers start with no routing config)
+        run: sudo containerlab deploy -t generated/lab.clab.yml
+      - name: Plan (dry run must report pending changes)
+        run: |
+          set +e
+          python -m netlab deploy --check > build-plan.txt 2>&1
+          rc=$?
+          set -e
+          tail -n 20 build-plan.txt
+          test "$rc" -eq 2
+      - name: Configure
+        run: python -m netlab deploy
+      - name: Idempotency (second run changes nothing, dry run is clean)
+        run: |
+          sleep 10
+          python -m netlab deploy | tee second-run.txt
+          grep -q '^TOTAL applied: 0$' second-run.txt
+          python -m netlab deploy --check
+      - name: Live tests (routing, reachability, firewall, services, L2, monitoring, failover)
+        env:
+          LAB_REQUIRED: "1"
+        run: python -m pytest tests/live -v --junitxml=build/junit-live.xml
+      - name: Drift check after the failure tests (lab is back to the intended state)
+        run: python -m netlab deploy --check
+      - name: Backup running state
+        if: always()
+        run: python -m netlab backup || true
+      - name: Job summary
+        if: always()
+        run: python scripts/ci_summary.py "containerlab end-to-end" build/junit-live.xml --measurements build/measurements.json
+      - name: Collect diagnostics on failure
+        if: failure()
+        run: |
+          mkdir -p build/diag
+          for c in $(docker ps --format '{{.Names}}' | grep '^clab-nal-'); do
+            docker exec "$c" sh -c 'ip -br addr; ip route; ip -6 route; nft -s list ruleset 2>/dev/null; vtysh -c "show ip ospf neighbor" -c "show bgp summary" 2>/dev/null; tail -n 50 /var/log/netlab/*.log 2>/dev/null' > "build/diag/$c.txt" 2>&1 || true
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: e2e-results
+          path: |
+            build/
+            backups/
+            build-plan.txt
+            second-run.txt
+          retention-days: 14
+      - name: Destroy
+        if: always()
+        run: sudo containerlab destroy -t generated/lab.clab.yml --cleanup || true
