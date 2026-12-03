@@ -1,0 +1,7 @@
+-r requirements.txt
+# Tests and linting
+pytest==9.1.1
+ruff==0.17.6
+yamllint==1.38.0
+# Batfish client; keep in step with the batfish/allinone image pinned in CI
+pybatfish==2026.8.19.3660

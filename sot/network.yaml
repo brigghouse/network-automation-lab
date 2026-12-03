@@ -1,0 +1,517 @@
+---
+# Source of truth for the whole lab.
+#
+# Every device config, the containerlab topology, the Prometheus targets,
+# the DNS records and the Batfish snapshot are generated from this file
+# (see `python -m netlab render`). Edit this file, never the generated output.
+#
+# Address space (documentation and private ranges only):
+#   192.0.2.0/24      TEST-NET-1   WAN point-to-point links to the ISP
+#   198.51.100.0/24   TEST-NET-2   public blocks owned by the two sites
+#   203.0.113.0/24    TEST-NET-3   "internet" test segment behind the ISP
+#   10.1.0.0/16                    London site (internal)
+#   10.2.0.0/16                    Manchester site (internal)
+#   172.16.0.0/31                  WireGuard tunnel between the sites
+#   2001:db8:10::/48  RFC 3849     London IPv6
+#   64500             RFC 5398     ISP AS number (documentation ASN)
+#   65101, 65102      RFC 6996     private AS numbers for the two sites
+
+lab:
+  name: nal
+  domain: lab.internal
+  frr_version: "10.2.1"
+  mgmt:
+    network: nal-mgmt
+    ipv4_subnet: 172.20.20.0/24
+  images:
+    frr: nal-frr:local
+    host: nal-host:local
+
+sites:
+  isp:
+    description: Simulated upstream provider (transit for both sites)
+    asn: 64500
+  lon:
+    description: London head office (users, servers, DMZ)
+    asn: 65101
+    aggregate_v4: 10.1.0.0/16
+    public_v4: 198.51.100.0/28
+    aggregate_v6: 2001:db8:10::/48
+  man:
+    description: Manchester branch office
+    asn: 65102
+    aggregate_v4: 10.2.0.0/16
+    public_v4: 198.51.100.16/28
+
+vlans:
+  - id: 10
+    name: USERS
+    site: lon
+    ipv4: 10.1.10.0/24
+    ipv6: 2001:db8:10:10::/64
+  - id: 20
+    name: SERVERS
+    site: lon
+    ipv4: 10.1.20.0/24
+    ipv6: 2001:db8:10:20::/64
+
+# Routing policy objects. Only the ones a device references are rendered
+# into that device's config, so Batfish's unusedStructures check stays clean.
+prefix_lists:
+  PL-DEFAULT-V4:
+    - {seq: 10, action: permit, prefix: 0.0.0.0/0}
+  PL-BOGONS-V4:
+    - {seq: 10, action: permit, prefix: 0.0.0.0/8, le: 32}
+    - {seq: 20, action: permit, prefix: 10.0.0.0/8, le: 32}
+    - {seq: 30, action: permit, prefix: 100.64.0.0/10, le: 32}
+    - {seq: 40, action: permit, prefix: 127.0.0.0/8, le: 32}
+    - {seq: 50, action: permit, prefix: 169.254.0.0/16, le: 32}
+    - {seq: 60, action: permit, prefix: 172.16.0.0/12, le: 32}
+    - {seq: 70, action: permit, prefix: 192.168.0.0/16, le: 32}
+    - {seq: 80, action: permit, prefix: 224.0.0.0/3, le: 32}
+  PL-LON-PUBLIC:
+    - {seq: 10, action: permit, prefix: 198.51.100.0/28}
+  PL-MAN-PUBLIC:
+    - {seq: 10, action: permit, prefix: 198.51.100.16/28}
+  PL-LON-SITE:
+    - {seq: 10, action: permit, prefix: 10.1.0.0/16}
+  PL-MAN-SITE:
+    - {seq: 10, action: permit, prefix: 10.2.0.0/16}
+  PL-INTERNET-TEST:
+    - {seq: 10, action: permit, prefix: 203.0.113.0/24}
+
+route_maps:
+  # ISP side
+  RM-FROM-LON:
+    - {seq: 10, action: permit, match_prefix_list: PL-LON-PUBLIC}
+  RM-FROM-MAN:
+    - {seq: 10, action: permit, match_prefix_list: PL-MAN-PUBLIC}
+  RM-TO-CUSTOMER:
+    - {seq: 10, action: permit, match_prefix_list: PL-INTERNET-TEST}
+  # London edge
+  RM-LON-ISP-IN:
+    - {seq: 10, action: deny, match_prefix_list: PL-BOGONS-V4}
+    - {seq: 20, action: deny, match_prefix_list: PL-LON-PUBLIC}
+    - {seq: 30, action: permit, match_prefix_list: PL-DEFAULT-V4}
+    - {seq: 40, action: permit, match_prefix_list: PL-INTERNET-TEST}
+  RM-LON-ISP-OUT:
+    - {seq: 10, action: permit, match_prefix_list: PL-LON-PUBLIC}
+  RM-LON-VPN-IN:
+    - {seq: 10, action: permit, match_prefix_list: PL-MAN-SITE}
+  RM-LON-VPN-OUT:
+    - {seq: 10, action: permit, match_prefix_list: PL-LON-SITE}
+  RM-LON-BGP-TO-OSPF:
+    - {seq: 10, action: permit, match_prefix_list: PL-MAN-SITE}
+  # Manchester edge
+  RM-MAN-ISP-IN:
+    - {seq: 10, action: deny, match_prefix_list: PL-BOGONS-V4}
+    - {seq: 20, action: deny, match_prefix_list: PL-MAN-PUBLIC}
+    - {seq: 30, action: permit, match_prefix_list: PL-DEFAULT-V4}
+    - {seq: 40, action: permit, match_prefix_list: PL-INTERNET-TEST}
+  RM-MAN-ISP-OUT:
+    - {seq: 10, action: permit, match_prefix_list: PL-MAN-PUBLIC}
+  RM-MAN-VPN-IN:
+    - {seq: 10, action: permit, match_prefix_list: PL-LON-SITE}
+  RM-MAN-VPN-OUT:
+    - {seq: 10, action: permit, match_prefix_list: PL-MAN-SITE}
+  RM-MAN-BGP-TO-OSPF:
+    - {seq: 10, action: permit, match_prefix_list: PL-LON-SITE}
+
+# Physical (veth) links. The WireGuard tunnel is an overlay and is not listed.
+links:
+  - [isp1:eth1, lon-edge:eth1]
+  - [isp1:eth2, man-edge:eth1]
+  - [isp1:eth3, inet1:eth1]
+  - [lon-edge:eth2, lon-fw:eth1]
+  - [lon-fw:eth2, lon-sw:eth1]
+  - [lon-fw:eth3, lon-dmz1:eth1]
+  - [lon-sw:eth2, lon-pc1:eth1]
+  - [lon-sw:eth3, lon-srv1:eth1]
+  - [lon-sw:eth4, lon-mon1:eth1]
+  - [man-edge:eth2, man-dist1:eth1]
+  - [man-edge:eth3, man-dist2:eth1]
+  - [man-dist1:eth2, man-dist2:eth2]
+  - [man-dist2:eth3, man-pc1:eth1]
+
+nodes:
+  # ------------------------------------------------------------------ ISP
+  isp1:
+    role: isp
+    kind: frr
+    site: isp
+    mgmt_ipv4: 172.20.20.10
+    interfaces:
+      eth1: {description: "customer lon-edge", ipv4: 192.0.2.0/31}
+      eth2: {description: "customer man-edge", ipv4: 192.0.2.2/31}
+      eth3: {description: "internet test segment", ipv4: 203.0.113.1/24}
+    bgp:
+      asn: 64500
+      router_id: 203.0.113.1
+      originate: [203.0.113.0/24]
+      neighbors:
+        - {address: 192.0.2.1, remote_as: 65101, peer: lon-edge,
+           description: "customer lon-edge", route_map_in: RM-FROM-LON,
+           route_map_out: RM-TO-CUSTOMER, default_originate: true,
+           ttl_security: true, max_prefix: 10}
+        - {address: 192.0.2.3, remote_as: 65102, peer: man-edge,
+           description: "customer man-edge", route_map_in: RM-FROM-MAN,
+           route_map_out: RM-TO-CUSTOMER, default_originate: true,
+           ttl_security: true, max_prefix: 10}
+
+  inet1:
+    role: internet
+    kind: host
+    site: isp
+    mgmt_ipv4: 172.20.20.11
+    interfaces:
+      eth1: {ipv4: 203.0.113.10/24, gateway4: 203.0.113.1}
+    services: [web, whoami]
+    web_content: "inet1: public internet test server"
+
+  # --------------------------------------------------------------- London
+  lon-edge:
+    role: edge
+    kind: frr
+    site: lon
+    mgmt_ipv4: 172.20.20.21
+    loopback:
+      ipv4: [10.1.255.1/32, 198.51.100.1/32]
+      ipv6: [2001:db8:10:ffff::1/128]
+    interfaces:
+      eth1: {description: "WAN to isp1", ipv4: 192.0.2.1/31}
+      eth2:
+        description: "to lon-fw outside"
+        ipv4: 10.1.254.0/31
+        ipv6: 2001:db8:10:fe::/127
+        ospf: {area: 0, network: point-to-point, cost: 10, hello: 1, dead: 4}
+        ospf6: {area: 0, network: point-to-point, cost: 10}
+      wg0: {description: "WireGuard VPN to man-edge", ipv4: 172.16.0.0/31}
+    static_routes:
+      - {prefix: 10.1.0.0/16, nexthop: blackhole}
+      - {prefix: 198.51.100.0/28, nexthop: blackhole}
+    ospf:
+      router_id: 10.1.255.1
+      loopback_area: 0
+      default_originate: true
+      redistribute_bgp_route_map: RM-LON-BGP-TO-OSPF
+    ospf6:
+      router_id: 10.1.255.1
+      loopback_area: 0
+    bgp:
+      asn: 65101
+      router_id: 10.1.255.1
+      originate: [10.1.0.0/16, 198.51.100.0/28]
+      neighbors:
+        - {address: 192.0.2.0, remote_as: 64500, peer: isp1,
+           description: "isp1 transit", route_map_in: RM-LON-ISP-IN,
+           route_map_out: RM-LON-ISP-OUT, ttl_security: true, max_prefix: 1000}
+        - {address: 172.16.0.1, remote_as: 65102, peer: man-edge,
+           description: "man-edge over WireGuard", route_map_in: RM-LON-VPN-IN,
+           route_map_out: RM-LON-VPN-OUT, timers: [3, 9], max_prefix: 100}
+    wireguard:
+      interface: wg0
+      listen_port: 51820
+      mtu: 1420
+      underlay_interface: eth1
+      peer: man-edge
+      endpoint: 192.0.2.3:51820
+      allowed_ips: [172.16.0.0/31, 10.2.0.0/16]
+      keepalive: 25
+    nat:
+      outside_interface: eth1
+      snat:
+        - {source: 10.1.0.0/16, to: 198.51.100.1}
+      dnat:
+        - {destination: 198.51.100.1, proto: tcp, port: 80, to: 10.1.30.10, to_port: 80}
+    edge_filter:
+      inside_interfaces: [eth2]
+
+  lon-fw:
+    role: firewall
+    kind: frr
+    site: lon
+    mgmt_ipv4: 172.20.20.22
+    loopback:
+      ipv4: [10.1.255.2/32]
+      ipv6: [2001:db8:10:ffff::2/128]
+    interfaces:
+      eth1:
+        description: "outside, to lon-edge"
+        ipv4: 10.1.254.1/31
+        ipv6: 2001:db8:10:fe::1/127
+        ospf: {area: 0, network: point-to-point, cost: 10, hello: 1, dead: 4}
+        ospf6: {area: 0, network: point-to-point, cost: 10}
+      eth2: {description: "802.1Q trunk to lon-sw"}
+      eth2.10:
+        description: "VLAN 10 USERS gateway"
+        ipv4: 10.1.10.1/24
+        ipv6: 2001:db8:10:10::1/64
+        ra: true
+        ospf: {area: 0, passive: true}
+        ospf6: {area: 0, passive: true}
+        dhcp_server:
+          range: [10.1.10.100, 10.1.10.199]
+          lease: 12h
+          dns: [10.1.20.10]
+          ntp: [10.1.20.10]
+          reservations:
+            - {hostname: lon-pc1, ipv4: 10.1.10.50}
+      eth2.20:
+        description: "VLAN 20 SERVERS gateway"
+        ipv4: 10.1.20.1/24
+        ipv6: 2001:db8:10:20::1/64
+        ospf: {area: 0, passive: true}
+        ospf6: {area: 0, passive: true}
+      eth3:
+        description: "DMZ"
+        ipv4: 10.1.30.1/24
+        ospf: {area: 0, passive: true}
+    ospf:
+      router_id: 10.1.255.2
+      loopback_area: 0
+    ospf6:
+      router_id: 10.1.255.2
+      loopback_area: 0
+    firewall:
+      zones:
+        outside: [eth1]
+        users: [eth2.10]
+        servers: [eth2.20]
+        dmz: [eth3]
+      address_groups:
+        internal: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+        man_site: [10.2.0.0/16]
+        lon_dmz_web: [10.1.30.10/32]
+      # Evaluated top to bottom after "established/related accept" and
+      # "invalid drop". Anything not matched hits the chain policy (drop).
+      rules:
+        - {name: users-ping, from: users, to: any, proto: icmp, action: accept}
+        - {name: servers-ping, from: servers, to: any, proto: icmp, action: accept}
+        - {name: users-mgmt-deny, from: users, to: servers, proto: tcp,
+           dport: [22, 9100], action: drop,
+           comment: "management ports are not reachable from user VLANs"}
+        - {name: users-web, from: users, to: servers, proto: tcp, dport: [80, 443], action: accept}
+        - {name: users-dns, from: users, to: servers, proto: udp, dport: [53], action: accept}
+        - {name: users-dns-tcp, from: users, to: servers, proto: tcp, dport: [53], action: accept}
+        - {name: users-ntp, from: users, to: servers, proto: udp, dport: [123], action: accept}
+        - {name: users-dmz-web, from: users, to: dmz, proto: tcp, dport: [80, 443], action: accept}
+        - {name: users-out, from: users, to: outside, action: accept}
+        - {name: servers-dmz-probe, from: servers, to: dmz, proto: tcp, dport: [80], action: accept,
+           comment: "monitoring HTTP probe of the DMZ web server"}
+        - {name: servers-out-web, from: servers, to: outside, proto: tcp, dport: [80, 443], action: accept}
+        - {name: servers-out-dns-ntp, from: servers, to: outside, proto: udp, dport: [53, 123], action: accept}
+        - {name: dmz-no-internal, from: dmz, to: any, dst: internal, action: drop,
+           comment: "the DMZ may never open connections to internal networks"}
+        - {name: dmz-internet-web, from: dmz, to: outside, proto: tcp, dport: [80, 443], action: accept}
+        - {name: dmz-internet-dns, from: dmz, to: outside, proto: udp, dport: [53], action: accept}
+        - {name: out-dmz-ping, from: outside, to: dmz, proto: icmp, action: accept}
+        - {name: out-dmz-web, from: outside, to: dmz, dst: lon_dmz_web, proto: tcp,
+           dport: [80], action: accept, comment: "published through DNAT on lon-edge"}
+        - {name: man-ping, from: outside, to: [users, servers], src: man_site, proto: icmp, action: accept}
+        - {name: man-web, from: outside, to: servers, src: man_site, proto: tcp, dport: [80, 443], action: accept}
+        - {name: man-dns, from: outside, to: servers, src: man_site, proto: udp, dport: [53, 123], action: accept}
+
+  lon-sw:
+    role: switch
+    kind: host
+    site: lon
+    mgmt_ipv4: 172.20.20.23
+    bridge:
+      name: br0
+      stp: true
+      forward_delay: 4
+    interfaces:
+      eth1: {mode: trunk, vlans: [10, 20], description: "trunk to lon-fw"}
+      eth2: {mode: access, vlan: 10, description: "lon-pc1"}
+      eth3: {mode: access, vlan: 20, description: "lon-srv1"}
+      eth4: {mode: access, vlan: 20, description: "lon-mon1"}
+
+  lon-pc1:
+    role: client
+    kind: host
+    site: lon
+    mgmt_ipv4: 172.20.20.24
+    interfaces:
+      eth1: {dhcp: true, slaac: true}
+
+  lon-srv1:
+    role: server
+    kind: host
+    site: lon
+    mgmt_ipv4: 172.20.20.25
+    interfaces:
+      eth1:
+        ipv4: 10.1.20.10/24
+        gateway4: 10.1.20.1
+        ipv6: 2001:db8:10:20::10/64
+        gateway6: 2001:db8:10:20::1
+    services: [web, ssh, dns, ntp]
+    web_content: "lon-srv1: internal web server"
+
+  lon-mon1:
+    role: monitor
+    kind: host
+    site: lon
+    mgmt_ipv4: 172.20.20.27
+    interfaces:
+      eth1: {ipv4: 10.1.20.20/24, gateway4: 10.1.20.1, ipv6: 2001:db8:10:20::20/64,
+             gateway6: 2001:db8:10:20::1}
+    services: [ssh, prometheus, blackbox]
+
+  lon-dmz1:
+    role: server
+    kind: host
+    site: lon
+    mgmt_ipv4: 172.20.20.26
+    interfaces:
+      eth1: {ipv4: 10.1.30.10/24, gateway4: 10.1.30.1}
+    services: [web]
+    web_content: "lon-dmz1: public web server in the DMZ"
+
+  # ----------------------------------------------------------- Manchester
+  man-edge:
+    role: edge
+    kind: frr
+    site: man
+    mgmt_ipv4: 172.20.20.31
+    loopback:
+      ipv4: [10.2.255.1/32, 198.51.100.17/32]
+    interfaces:
+      eth1: {description: "WAN to isp1", ipv4: 192.0.2.3/31}
+      eth2:
+        description: "to man-dist1"
+        ipv4: 10.2.254.0/31
+        ospf: {area: 0, network: point-to-point, cost: 10, hello: 1, dead: 4}
+      eth3:
+        description: "to man-dist2"
+        ipv4: 10.2.254.2/31
+        ospf: {area: 0, network: point-to-point, cost: 10, hello: 1, dead: 4}
+      wg0: {description: "WireGuard VPN to lon-edge", ipv4: 172.16.0.1/31}
+    static_routes:
+      - {prefix: 10.2.0.0/16, nexthop: blackhole}
+      - {prefix: 198.51.100.16/28, nexthop: blackhole}
+    ospf:
+      router_id: 10.2.255.1
+      loopback_area: 0
+      default_originate: true
+      redistribute_bgp_route_map: RM-MAN-BGP-TO-OSPF
+    bgp:
+      asn: 65102
+      router_id: 10.2.255.1
+      originate: [10.2.0.0/16, 198.51.100.16/28]
+      neighbors:
+        - {address: 192.0.2.2, remote_as: 64500, peer: isp1,
+           description: "isp1 transit", route_map_in: RM-MAN-ISP-IN,
+           route_map_out: RM-MAN-ISP-OUT, ttl_security: true, max_prefix: 1000}
+        - {address: 172.16.0.0, remote_as: 65101, peer: lon-edge,
+           description: "lon-edge over WireGuard", route_map_in: RM-MAN-VPN-IN,
+           route_map_out: RM-MAN-VPN-OUT, timers: [3, 9], max_prefix: 100}
+    wireguard:
+      interface: wg0
+      listen_port: 51820
+      mtu: 1420
+      underlay_interface: eth1
+      peer: lon-edge
+      endpoint: 192.0.2.1:51820
+      allowed_ips: [172.16.0.0/31, 10.1.0.0/16]
+      keepalive: 25
+    nat:
+      outside_interface: eth1
+      snat:
+        - {source: 10.2.0.0/16, to: 198.51.100.17}
+    edge_filter:
+      inside_interfaces: [eth2, eth3]
+
+  man-dist1:
+    role: router
+    kind: frr
+    site: man
+    mgmt_ipv4: 172.20.20.32
+    loopback:
+      ipv4: [10.2.255.2/32]
+    interfaces:
+      eth1:
+        description: "to man-edge"
+        ipv4: 10.2.254.1/31
+        ospf: {area: 0, network: point-to-point, cost: 10, hello: 1, dead: 4}
+      eth2:
+        description: "to man-dist2"
+        ipv4: 10.2.254.4/31
+        ospf: {area: 0, network: point-to-point, cost: 10, hello: 1, dead: 4}
+    ospf:
+      router_id: 10.2.255.2
+      loopback_area: 0
+
+  man-dist2:
+    role: router
+    kind: frr
+    site: man
+    mgmt_ipv4: 172.20.20.33
+    loopback:
+      ipv4: [10.2.255.3/32]
+    interfaces:
+      eth1:
+        description: "to man-edge"
+        ipv4: 10.2.254.3/31
+        ospf: {area: 0, network: point-to-point, cost: 10, hello: 1, dead: 4}
+      eth2:
+        description: "to man-dist1"
+        ipv4: 10.2.254.5/31
+        ospf: {area: 0, network: point-to-point, cost: 10, hello: 1, dead: 4}
+      eth3:
+        description: "MAN users LAN"
+        ipv4: 10.2.10.1/24
+        ospf: {area: 0, passive: true}
+        dhcp_server:
+          range: [10.2.10.100, 10.2.10.199]
+          lease: 12h
+          dns: [10.1.20.10]
+          ntp: [10.1.20.10]
+          reservations:
+            - {hostname: man-pc1, ipv4: 10.2.10.50}
+    ospf:
+      router_id: 10.2.255.3
+      loopback_area: 0
+
+  man-pc1:
+    role: client
+    kind: host
+    site: man
+    mgmt_ipv4: 172.20.20.34
+    interfaces:
+      eth1: {dhcp: true}
+
+dns:
+  server: lon-srv1
+  # Extra names on top of the automatic <node>.lab.internal records.
+  records:
+    - {name: www, addresses: [10.1.20.10, "2001:db8:10:20::10"]}
+    - {name: ntp, addresses: [10.1.20.10]}
+    - {name: dns, addresses: [10.1.20.10]}
+    - {name: dmz-www, addresses: [10.1.30.10]}
+    - {name: prometheus, addresses: [10.1.20.20]}
+
+ntp:
+  server: lon-srv1
+  allow: [10.0.0.0/8]
+
+monitoring:
+  node: lon-mon1
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  # Data-plane ICMP targets probed by blackbox_exporter from lon-mon1.
+  icmp_targets:
+    - {name: lon-edge, address: 10.1.255.1}
+    - {name: lon-fw, address: 10.1.255.2}
+    - {name: lon-srv1, address: 10.1.20.10}
+    - {name: lon-srv1-v6, address: "2001:db8:10:20::10"}
+    - {name: lon-dmz1, address: 10.1.30.10}
+    - {name: lon-pc1, address: 10.1.10.50}
+    - {name: man-edge, address: 10.2.255.1}
+    - {name: man-dist1, address: 10.2.255.2}
+    - {name: man-dist2, address: 10.2.255.3}
+    - {name: man-pc1, address: 10.2.10.50}
+    - {name: inet1, address: 203.0.113.10}
+  http_targets:
+    - {name: lon-srv1-web, url: "http://10.1.20.10/"}
+    - {name: lon-dmz1-web, url: "http://10.1.30.10/"}

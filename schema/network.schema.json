@@ -1,0 +1,425 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brigghouse/network-automation-lab/schema/network.schema.json",
+  "title": "network-automation-lab source of truth",
+  "description": "Structure of sot/network.yaml. Cross-field rules (for example that both ends of a link share a subnet) are checked in netlab/model.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["lab", "sites", "vlans", "prefix_lists", "route_maps", "links", "nodes", "dns", "ntp", "monitoring"],
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$"},
+    "ifname": {"type": "string", "pattern": "^(eth[1-9][0-9]*(\\.[1-9][0-9]{0,3})?|wg[0-9])$"},
+    "ipv4": {"type": "string", "format": "ipv4"},
+    "ipv6": {"type": "string", "format": "ipv6"},
+    "ipv4_cidr": {"type": "string", "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/([0-9]|[12][0-9]|3[0-2])$"},
+    "ipv6_cidr": {"type": "string", "pattern": "^[0-9a-fA-F:]+/([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8])$"},
+    "ip_any": {"type": "string", "anyOf": [{"format": "ipv4"}, {"format": "ipv6"}]},
+    "cidr_any": {"anyOf": [{"$ref": "#/$defs/ipv4_cidr"}, {"$ref": "#/$defs/ipv6_cidr"}]},
+    "rm_name": {"type": "string", "pattern": "^RM-[A-Z0-9-]+$"},
+    "pl_name": {"type": "string", "pattern": "^PL-[A-Z0-9-]+$"},
+    "asn": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+    "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "ospf_if": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["area"],
+      "properties": {
+        "area": {"type": "integer", "minimum": 0},
+        "network": {"enum": ["point-to-point", "broadcast"]},
+        "cost": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "hello": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "dead": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "passive": {"type": "boolean"}
+      }
+    },
+    "dhcp_server": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["range", "lease", "dns"],
+      "properties": {
+        "range": {"type": "array", "items": {"$ref": "#/$defs/ipv4"}, "minItems": 2, "maxItems": 2},
+        "lease": {"type": "string", "pattern": "^[0-9]+[mh]$"},
+        "dns": {"type": "array", "items": {"$ref": "#/$defs/ipv4"}, "minItems": 1},
+        "ntp": {"type": "array", "items": {"$ref": "#/$defs/ipv4"}},
+        "reservations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["hostname", "ipv4"],
+            "properties": {"hostname": {"$ref": "#/$defs/name"}, "ipv4": {"$ref": "#/$defs/ipv4"}}
+          }
+        }
+      }
+    },
+    "interface": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {"type": "string", "maxLength": 80},
+        "ipv4": {"$ref": "#/$defs/ipv4_cidr"},
+        "ipv6": {"$ref": "#/$defs/ipv6_cidr"},
+        "gateway4": {"$ref": "#/$defs/ipv4"},
+        "gateway6": {"$ref": "#/$defs/ipv6"},
+        "dhcp": {"type": "boolean"},
+        "slaac": {"type": "boolean"},
+        "ra": {"type": "boolean"},
+        "ospf": {"$ref": "#/$defs/ospf_if"},
+        "ospf6": {"$ref": "#/$defs/ospf_if"},
+        "dhcp_server": {"$ref": "#/$defs/dhcp_server"},
+        "mode": {"enum": ["access", "trunk"]},
+        "vlan": {"type": "integer", "minimum": 2, "maximum": 4094},
+        "vlans": {"type": "array", "items": {"type": "integer", "minimum": 2, "maximum": 4094}, "minItems": 1, "uniqueItems": true}
+      }
+    },
+    "bgp_neighbor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "remote_as", "peer", "description", "route_map_in", "route_map_out"],
+      "properties": {
+        "address": {"$ref": "#/$defs/ipv4"},
+        "remote_as": {"$ref": "#/$defs/asn"},
+        "peer": {"$ref": "#/$defs/name"},
+        "description": {"type": "string", "maxLength": 80},
+        "route_map_in": {"$ref": "#/$defs/rm_name"},
+        "route_map_out": {"$ref": "#/$defs/rm_name"},
+        "default_originate": {"type": "boolean"},
+        "ttl_security": {"type": "boolean"},
+        "max_prefix": {"type": "integer", "minimum": 1},
+        "timers": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 2, "maxItems": 2}
+      }
+    },
+    "fw_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "from", "to", "action"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+        "from": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+        "to": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+        "src": {"type": "string"},
+        "dst": {"type": "string"},
+        "proto": {"enum": ["tcp", "udp", "icmp"]},
+        "dport": {"type": "array", "items": {"$ref": "#/$defs/port"}, "minItems": 1},
+        "action": {"enum": ["accept", "drop"]},
+        "comment": {"type": "string", "maxLength": 120}
+      }
+    }
+  },
+  "properties": {
+    "lab": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "domain", "frr_version", "mgmt", "images"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "domain": {"type": "string"},
+        "frr_version": {"type": "string"},
+        "mgmt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["network", "ipv4_subnet"],
+          "properties": {"network": {"type": "string"}, "ipv4_subnet": {"$ref": "#/$defs/ipv4_cidr"}}
+        },
+        "images": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["frr", "host"],
+          "properties": {"frr": {"type": "string"}, "host": {"type": "string"}}
+        }
+      }
+    },
+    "sites": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["description", "asn"],
+        "properties": {
+          "description": {"type": "string"},
+          "asn": {"$ref": "#/$defs/asn"},
+          "aggregate_v4": {"$ref": "#/$defs/ipv4_cidr"},
+          "public_v4": {"$ref": "#/$defs/ipv4_cidr"},
+          "aggregate_v6": {"$ref": "#/$defs/ipv6_cidr"}
+        }
+      }
+    },
+    "vlans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "site", "ipv4"],
+        "properties": {
+          "id": {"type": "integer", "minimum": 2, "maximum": 4094},
+          "name": {"type": "string", "pattern": "^[A-Z0-9_]+$"},
+          "site": {"type": "string"},
+          "ipv4": {"$ref": "#/$defs/ipv4_cidr"},
+          "ipv6": {"$ref": "#/$defs/ipv6_cidr"}
+        }
+      }
+    },
+    "prefix_lists": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/pl_name"},
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["seq", "action", "prefix"],
+          "properties": {
+            "seq": {"type": "integer", "minimum": 1},
+            "action": {"enum": ["permit", "deny"]},
+            "prefix": {"$ref": "#/$defs/ipv4_cidr"},
+            "ge": {"type": "integer", "minimum": 0, "maximum": 32},
+            "le": {"type": "integer", "minimum": 0, "maximum": 32}
+          }
+        }
+      }
+    },
+    "route_maps": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/rm_name"},
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["seq", "action"],
+          "properties": {
+            "seq": {"type": "integer", "minimum": 1},
+            "action": {"enum": ["permit", "deny"]},
+            "match_prefix_list": {"$ref": "#/$defs/pl_name"}
+          }
+        }
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*:eth[1-9][0-9]*$"}
+      }
+    },
+    "nodes": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/name"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "kind", "site", "mgmt_ipv4", "interfaces"],
+        "properties": {
+          "role": {"enum": ["isp", "edge", "firewall", "router", "switch", "server", "client", "monitor", "internet"]},
+          "kind": {"enum": ["frr", "host"]},
+          "site": {"type": "string"},
+          "mgmt_ipv4": {"$ref": "#/$defs/ipv4"},
+          "loopback": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ipv4": {"type": "array", "items": {"$ref": "#/$defs/ipv4_cidr"}},
+              "ipv6": {"type": "array", "items": {"$ref": "#/$defs/ipv6_cidr"}}
+            }
+          },
+          "interfaces": {
+            "type": "object",
+            "propertyNames": {"$ref": "#/$defs/ifname"},
+            "additionalProperties": {"$ref": "#/$defs/interface"}
+          },
+          "static_routes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["prefix", "nexthop"],
+              "properties": {
+                "prefix": {"$ref": "#/$defs/ipv4_cidr"},
+                "nexthop": {"anyOf": [{"const": "blackhole"}, {"$ref": "#/$defs/ipv4"}]}
+              }
+            }
+          },
+          "ospf": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["router_id"],
+            "properties": {
+              "router_id": {"$ref": "#/$defs/ipv4"},
+              "loopback_area": {"type": "integer", "minimum": 0},
+              "default_originate": {"type": "boolean"},
+              "redistribute_bgp_route_map": {"$ref": "#/$defs/rm_name"}
+            }
+          },
+          "ospf6": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["router_id"],
+            "properties": {
+              "router_id": {"$ref": "#/$defs/ipv4"},
+              "loopback_area": {"type": "integer", "minimum": 0}
+            }
+          },
+          "bgp": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["asn", "router_id", "neighbors"],
+            "properties": {
+              "asn": {"$ref": "#/$defs/asn"},
+              "router_id": {"$ref": "#/$defs/ipv4"},
+              "originate": {"type": "array", "items": {"$ref": "#/$defs/ipv4_cidr"}},
+              "neighbors": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/bgp_neighbor"}}
+            }
+          },
+          "wireguard": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["interface", "listen_port", "mtu", "underlay_interface", "peer", "endpoint", "allowed_ips"],
+            "properties": {
+              "interface": {"$ref": "#/$defs/ifname"},
+              "listen_port": {"$ref": "#/$defs/port"},
+              "mtu": {"type": "integer", "minimum": 1280, "maximum": 1500},
+              "underlay_interface": {"$ref": "#/$defs/ifname"},
+              "peer": {"$ref": "#/$defs/name"},
+              "endpoint": {"type": "string", "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9]):[0-9]+$"},
+              "allowed_ips": {"type": "array", "items": {"$ref": "#/$defs/ipv4_cidr"}, "minItems": 1},
+              "keepalive": {"type": "integer", "minimum": 0, "maximum": 3600}
+            }
+          },
+          "nat": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["outside_interface"],
+            "properties": {
+              "outside_interface": {"$ref": "#/$defs/ifname"},
+              "snat": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["source", "to"],
+                  "properties": {"source": {"$ref": "#/$defs/ipv4_cidr"}, "to": {"$ref": "#/$defs/ipv4"}}
+                }
+              },
+              "dnat": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["destination", "proto", "port", "to", "to_port"],
+                  "properties": {
+                    "destination": {"$ref": "#/$defs/ipv4"},
+                    "proto": {"enum": ["tcp", "udp"]},
+                    "port": {"$ref": "#/$defs/port"},
+                    "to": {"$ref": "#/$defs/ipv4"},
+                    "to_port": {"$ref": "#/$defs/port"}
+                  }
+                }
+              }
+            }
+          },
+          "edge_filter": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["inside_interfaces"],
+            "properties": {"inside_interfaces": {"type": "array", "items": {"$ref": "#/$defs/ifname"}, "minItems": 1}}
+          },
+          "firewall": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["zones", "rules"],
+            "properties": {
+              "zones": {
+                "type": "object",
+                "propertyNames": {"pattern": "^[a-z]+$"},
+                "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/ifname"}, "minItems": 1}
+              },
+              "address_groups": {
+                "type": "object",
+                "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/cidr_any"}, "minItems": 1}
+              },
+              "rules": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/fw_rule"}}
+            }
+          },
+          "bridge": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": {"type": "string", "pattern": "^br[0-9]$"},
+              "stp": {"type": "boolean"},
+              "forward_delay": {"type": "integer", "minimum": 2, "maximum": 30}
+            }
+          },
+          "services": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"enum": ["web", "ssh", "dns", "ntp", "whoami", "prometheus", "blackbox"]}
+          },
+          "web_content": {"type": "string", "maxLength": 200}
+        }
+      }
+    },
+    "dns": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["server", "records"],
+      "properties": {
+        "server": {"$ref": "#/$defs/name"},
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "addresses"],
+            "properties": {
+              "name": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+              "addresses": {"type": "array", "items": {"$ref": "#/$defs/ip_any"}, "minItems": 1}
+            }
+          }
+        }
+      }
+    },
+    "ntp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["server", "allow"],
+      "properties": {
+        "server": {"$ref": "#/$defs/name"},
+        "allow": {"type": "array", "items": {"$ref": "#/$defs/ipv4_cidr"}}
+      }
+    },
+    "monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node", "scrape_interval", "evaluation_interval", "icmp_targets", "http_targets"],
+      "properties": {
+        "node": {"$ref": "#/$defs/name"},
+        "scrape_interval": {"type": "string", "pattern": "^[0-9]+[sm]$"},
+        "evaluation_interval": {"type": "string", "pattern": "^[0-9]+[sm]$"},
+        "icmp_targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "address"],
+            "properties": {"name": {"type": "string"}, "address": {"$ref": "#/$defs/ip_any"}}
+          }
+        },
+        "http_targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "url"],
+            "properties": {"name": {"type": "string"}, "url": {"type": "string", "pattern": "^http://"}}
+          }
+        }
+      }
+    }
+  }
+}

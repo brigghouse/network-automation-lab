@@ -1,0 +1,23 @@
+[project]
+name = "network-automation-lab"
+version = "1.0.0"
+description = "A two-site enterprise network defined as code: rendered from YAML, deployed with containerlab, verified with Batfish, nftables policy tests and live pytest checks."
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [{name = "Ian Brighouse"}]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+extend-exclude = ["generated", "backups", "build"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM", "PL"]
+ignore = ["E501", "PLR0917", "PLW1510", "PLR0912", "PLR0913", "PLR0915", "PLR2004", "PLW0603", "SIM108", "PLR0911", "PLC0415"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLC2701"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/policy"]
+addopts = "-ra"

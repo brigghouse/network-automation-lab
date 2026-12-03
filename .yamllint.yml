@@ -1,0 +1,21 @@
+---
+extends: default
+ignore: |
+  generated/
+  backups/
+  build/
+  .venv/
+rules:
+  line-length:
+    max: 160
+    ignore: |
+      .github/workflows/
+  document-start: disable
+  truthy:
+    allowed-values: ["true", "false", "on"]
+  comments:
+    min-spaces-from-content: 1
+  braces:
+    max-spaces-inside: 1
+  brackets:
+    max-spaces-inside: 1

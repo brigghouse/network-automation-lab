@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+build/
+backups/*
+!backups/README.md
+generated/clab-*/
+generated/.lab.clab.yml.bak
+*.netlab-tmp
