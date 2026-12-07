@@ -4,13 +4,22 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
   - package-ecosystem: pip
     directory: /
     schedule:
       interval: weekly
+    groups:
+      pip:
+        patterns: ["*"]
   - package-ecosystem: docker
     directories:
       - /images/frr
       - /images/host
     schedule:
       interval: weekly
+    groups:
+      docker:
+        patterns: ["*"]
