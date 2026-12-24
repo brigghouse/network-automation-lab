@@ -1,7 +1,7 @@
 # Host image used for clients, servers, the Linux bridge switch and the
 # monitoring node. One image keeps CI builds short; each node only starts
 # the services its role needs (see templates/setup-host.sh.j2).
-FROM public.ecr.aws/docker/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+FROM public.ecr.aws/docker/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 RUN apk add --no-cache \
         bind-tools \
